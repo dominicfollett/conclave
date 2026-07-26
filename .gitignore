@@ -1,0 +1,6 @@
+# `go build ./cmd/conclave` drops the binary here
+/conclave
+
+# Planning and runbook notes stay local; README is the only public prose.
+*.md
+!README.md

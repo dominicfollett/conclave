@@ -1,0 +1,26 @@
+# conclave manifest — canonical schema/example.
+# Per-app, the deployed copy lives inside the instance at /etc/conclave/manifest.yaml
+# and is the contract the runner reads.
+
+name: notes
+version: 0.3.0          # informational; real code history is the git repo in /app
+
+expose:
+  port: 3000            # port the app listens on inside the container
+  mode: tailnet         # local | tailnet | public
+
+state:
+  path: /data                          # advisory: a convention the app must honour. The runner
+                                       # asserts it exists before export; it cannot relocate state.
+  pre_eject: /app/scripts/pre-eject.sh # runs via `incus exec` before stop (DB checkpoint/flush)
+
+limits:                 # per-app; overrides the shared `conclave` profile's defaults
+  memory: 256MiB
+  cpu: 1
+
+lifecycle:
+  autostart: true
+  on_crash: restart     # pending B1: mapped to an Incus restart key, or removed if none exists
+
+retention:
+  bundles: 5            # keep last N ejected/backed-up bundles on the host
