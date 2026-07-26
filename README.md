@@ -3,6 +3,8 @@
 Deploy small stateful apps to a Raspberry Pi (or any single Linux box) as single,
 portable, **code-plus-state bundles**.
 
+**Built/Building with Claude**
+
 ## The idea
 
 Normally code and production state live apart: artifacts flow one way (dev →
