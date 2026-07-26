@@ -1,130 +1,92 @@
 # conclave
 
-Deploy small stateful apps to a single Linux box — a Raspberry Pi, a mini PC, a
-cheap VM — as **one portable file that carries the code and its live database
-together**.
+Deploy small stateful apps to a Raspberry Pi (or any single Linux box) as single,
+portable, **code-plus-state bundles**.
 
-## The problem this solves
+## The idea
 
-Normally your code and your production data live in different worlds. Code flows
-one way, laptop to server. Data accumulates on the server, and you guard it and
-never pull it back. So when you want to test a change against real data, you
-invent a ritual: seed scripts, anonymised dumps, a staging database that drifted
-out of date months ago.
-
-For a small app — a personal tool, a family thing, a side project with one
-SQLite file — that ritual costs more than the app does.
-
-conclave inverts it. The unit you move around is a **bundle**: the app's code
-*and* its live state, in a single file that round-trips.
+Normally code and production state live apart: artifacts flow one way (dev →
+prod), and prod state is a one-way accumulation you guard and never pull back.
+conclave deliberately inverts that for small apps. The **bundle** — application
+code *plus its live database* — is one artifact that round-trips:
 
 ```
-edit on laptop → load onto server (it runs) → eject (data comes back)
-      ↑                                                    ↓
-      └──────────────── open on laptop ←───────────────────┘
+edit on laptop → pack → load on server (runs) → eject (with its data) → open on laptop → edit → ...
 ```
 
-Because the data comes back with the code, **production data simply is your dev
-fixture**. Always current, no seeding ceremony. You test a migration once,
-against exactly the rows it will hit.
+This is the Smalltalk / Lisp-machine *image* model applied to Unix services: the
+thing you snapshot and resume is code + state together, not source you recompile
+against a separate database.
 
-## What's inside a bundle
+The consequence we want: production data automatically *is* the dev fixture —
+always current, no seed-data ceremony. You test a migration once, against exactly
+the rows it will hit.
 
-A `.conclave` file is a system-container export containing:
+Tight coupling between code and state is intentional and acceptable at this
+scale. Prior art evaluated and moved past: Sandstorm grains, balena, Fly Machines.
 
-- the container's **root filesystem** — sealed; you don't edit this
-- **`/app`** — a git repo with your code. The commit history travels *inside* the
-  bundle, so a bundle handed to you is a repo you can `git log`
-- **`/data`** — the live state, typically one SQLite file
-- **`/etc/conclave/manifest.yaml`** — a short manifest declaring the port to
-  expose, resource limits, and a hook to run before capture
+## The bundle
 
-Two ways of remembering history, one physical artifact: git for code, retained
-bundles for state.
+A `*.conclave` file is a self-contained Incus **export** tarball:
 
-## The commands
+- the container **root filesystem** — sealed; never edited on the laptop
+- **`/app`** — a git repo holding the code; commit history travels *inside* the bundle
+- **`/data`** — the live state, primarily a SQLite file
+- **`/etc/conclave/manifest.yaml`** — the contract the runner reads: port, limits, pre-eject hook
+
+Two history mechanisms, one physical artifact: **git for code**, **bundle
+retention for state**.
+
+## The single binary
+
+One static Go binary, **both** server and client, selected by subcommand. Same
+download on both machines.
 
 ```
-server (on the Linux box)
-  conclave server              run the runner daemon
-
-client (on your laptop)
-  conclave connect <host>      pair with a server
-  conclave ls                  list apps on the paired server
-  conclave load <bundle>       import and start a bundle on the server
-  conclave eject <name>        capture an app to a local bundle, then remove it
-  conclave backup <name>       capture an app, but keep it serving
-  conclave open <bundle>       explode a bundle into ./<name>/ for editing
-  conclave pack <name>         splice ./<name>/ back into its bundle
+conclave server            # the daemon on the Linux box; talks to local incusd
+conclave connect <host>    # pair with a server
+conclave ls                # list apps on the paired server
+conclave load <bundle>     # import + start on the server
+conclave eject <name>      # capture to a local bundle, then remove from the server
+conclave backup <name>     # same capture path, but the app keeps serving
+conclave open <bundle>     # explode to ./<name>/ (app/ + data/) — no Incus needed
+conclave pack <name>       # splice edited ./<name>/ back into the bundle
 ```
 
-One binary does both roles, so it's one download on each machine.
+**The laptop never requires Incus.** `open`/`pack` operate directly on the tarball.
 
-`open` and `pack` work directly on the tarball, which means **your laptop never
-needs a container runtime installed** — only the server does.
+## Hard invariants
 
-## Design commitments
+These protect your only copy of production data.
 
-A few rules the implementation is held to, because they're what make this safe
-to point at real data:
-
-- **Ejecting never destroys the only copy.** Capture, retain the last few bundles
-  on the host, stream to the laptop, and only then remove the instance.
-- **One editable copy at a time.** If it's ejected to your laptop, the server
-  isn't still serving it.
-- **Capture is stop-then-export**, with a hook that runs first so a database can
-  flush cleanly. No live checkpointing.
-- **State lives strictly under `/data`, code strictly under `/app`.**
+- **Eject is non-destructive.** pre-eject hook → stop → export → retain last N on
+  the host → stream to the laptop → *only then* delete the instance. Never delete
+  the sole copy of state to save space.
+- **Exactly one live, editable copy at a time.** Ejected to the laptop ⇒ the
+  server is not serving it.
+- **Capture is stop-then-export**, never live checkpointing. Stop cleanly, hook first.
+- **State strictly under `/data`; code strictly under `/app`.**
 
 ## Status
 
-**Early — not usable yet.** The groundwork is done and the core premise is
-proven end to end by hand, but the commands above are still stubs.
+**Not usable yet** — the subcommands above dispatch but are stubs.
 
-| Area | State |
-|---|---|
-| Manifest parsing, CLI scaffold | done |
-| Development host (Incus in a local VM) | done |
-| Round-trip validated manually | done — code and state survive export → delete → import, and a laptop-side edit plus a migration redeploy cleanly |
-| Export format recorded + test fixture | done |
-| Runner daemon, client commands | not started |
+Done: manifest parsing, CLI scaffold, a development host, and the round-trip
+premise validated by hand end to end — export → delete → import keeps state
+intact, and a laptop-side code edit plus a migration redeploy cleanly against
+preserved data. The export tarball layout is recorded from a real bundle and
+fixtured for testing. Runner daemon and client verbs are next.
 
-If you're reading this hoping to deploy something today, come back later.
-
-The design brief, build plan, and host runbooks are kept outside the repository
-while the shape of things is still moving.
+Design brief, build plan and host runbooks are kept outside the repository.
 
 ## Requirements
 
-- A Linux box running [Incus](https://linuxcontainers.org/incus/) — a Pi 5, an
-  x86 mini PC, or a small cloud VM all work. Currently developed against 7.2.
-- Go 1.22+ to build.
-- Your laptop needs neither Incus nor Linux; macOS is fine.
-
-Bundles are **architecture-locked** — an arm64 bundle won't start on an amd64
-host — so pick one architecture and stay on it.
-
-## Repository tour
-
-```
-cmd/conclave/        the single binary, subcommand dispatch
-internal/manifest/   conclave.yaml parsing and validation
-internal/bundle/     bundle surgery (open/pack) — today, just its test fixture
-conclave.yaml        the canonical manifest schema, annotated
-```
-
-The bundle fixture under `internal/bundle/testdata/` is worth a look if you're
-curious about the format: it mirrors a real container export structurally —
-including the symlink, hardlink and odd ownership that break naive archive
-surgery — while being small enough to read. `make-sample.py` regenerates it
-byte-identically.
-
-## Prior art
-
-Sandstorm grains, balena, and Fly Machines all circle this idea. conclave is the
-deliberately small version: one box, one binary, no orchestration, no separate
-state store. The tight coupling between code and state is the point, not an
-oversight.
+- A single Linux box running [Incus](https://linuxcontainers.org/incus/) — Pi 5,
+  x86 mini PC, or a small cloud VM. Developed against 7.2, standalone (not cluster
+  mode), **system containers** rather than ephemeral OCI app containers.
+- Go 1.22+ to build. The laptop needs neither Incus nor Linux.
+- Bundles are **architecture-locked** — an arm64 bundle will not start on an amd64
+  host. Pick one architecture and stay on it.
 
 ## License
 
